@@ -68,7 +68,7 @@ func (b *bisyncRun) setCompareDefaults(ctx context.Context) (err error) {
 	if renameHash && b.fs1.Hashes().Overlap(b.fs2.Hashes()).GetOne() == hash.None {
 		return errors.New("--max-delete-renames-aware with a hash strategy requires a common hash on both paths")
 	}
-	if (b.opt.Compare.Checksum || renameHash) && !b.opt.IgnoreListingChecksum {
+	if b.opt.Compare.Checksum || ci.CheckSum || renameHash {
 		b.setHashType(ci)
 	}
 

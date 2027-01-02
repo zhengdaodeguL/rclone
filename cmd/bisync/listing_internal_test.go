@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/fstest"
+	"github.com/rclone/rclone/fstest/mockfs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,6 +35,29 @@ func TestFileListPut(t *testing.T) {
 			assert.EqualValues(t, 2, ls.getSize("file"))
 		})
 	}
+}
+
+func TestCompareDefaultsIgnoreListingChecksum(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.CheckSum = true
+
+	fs1, err := mockfs.NewFs(ctx, "path1", "", nil)
+	require.NoError(t, err)
+	fs1.(*mockfs.Fs).SetHashes(hash.NewHashSet(hash.MD5))
+	fs2, err := mockfs.NewFs(ctx, "path2", "", nil)
+	require.NoError(t, err)
+	fs2.(*mockfs.Fs).SetHashes(hash.NewHashSet(hash.MD5))
+
+	b := &bisyncRun{
+		fs1: fs1,
+		fs2: fs2,
+		opt: &Options{IgnoreListingChecksum: true},
+	}
+	require.NoError(t, b.setCompareDefaults(ctx))
+
+	assert.Equal(t, hash.MD5, b.opt.Compare.HashType1)
+	assert.Equal(t, hash.MD5, b.opt.Compare.HashType2)
+	assert.True(t, ci.CheckSum, "--checksum should still affect internal sync calls")
 }
 
 // Test a file whose new version is less than a second older than the old one
