@@ -1,7 +1,9 @@
 package bisync
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,10 +11,47 @@ import (
 	"time"
 
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/operations"
 	"github.com/rclone/rclone/fstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestReadResultsMalformedJSON(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		ReadResults(strings.NewReader("{"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ReadResults did not stop after malformed JSON")
+	}
+}
+
+func TestReadResultsErrorRoundTrip(t *testing.T) {
+	logger := operations.NewLoggerOpt()
+	ctx := operations.WithLoggerOpt(context.Background(), logger)
+	b := &bisyncRun{queueOpt: bisyncQueueOpt{ignoreListingChecksum: true, ignoreListingModtime: true}}
+	path := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(path, "file"), []byte("content"), 0600))
+	f, err := fs.NewFs(ctx, path)
+	require.NoError(t, err)
+	src, err := f.NewObject(ctx, "file")
+	require.NoError(t, err)
+	transferErr := fmt.Errorf("transfer failed: %w", context.DeadlineExceeded)
+
+	b.WriteResults(ctx, operations.TransferError, src, nil, transferErr)
+	assert.Contains(t, logger.JSON.String(), "transfer failed")
+
+	results := ReadResults(bytes.NewReader(logger.JSON.Bytes()))
+	require.Len(t, results, 2)
+	for _, result := range results {
+		assert.ErrorContains(t, result.Err, transferErr.Error())
+		assert.ErrorContains(t, result.Winner.Err, transferErr.Error())
+	}
+}
 
 func TestFileListPut(t *testing.T) {
 	old := time.Date(2026, 9, 29, 12, 0, 1, 555555555, time.UTC)

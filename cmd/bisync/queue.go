@@ -3,6 +3,7 @@ package bisync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -37,6 +38,68 @@ type Results struct {
 	IsSrc    bool
 	IsDst    bool
 	Origin   string
+}
+
+type resultsJSON Results
+
+type winnerJSON struct {
+	Obj  any
+	Side string
+	Err  json.RawMessage
+}
+
+type resultsWire struct {
+	resultsJSON
+	Err    json.RawMessage
+	Winner winnerJSON
+}
+
+func errorJSON(err error) json.RawMessage {
+	if err == nil {
+		return json.RawMessage("null")
+	}
+	data, _ := json.Marshal(err.Error())
+	return data
+}
+
+func errorFromJSON(data json.RawMessage) error {
+	if len(data) == 0 || string(data) == "null" {
+		return nil
+	}
+	var message string
+	if err := json.Unmarshal(data, &message); err == nil {
+		return errors.New(message)
+	}
+	return errors.New("serialized error: " + string(data))
+}
+
+// MarshalJSON encodes a Results value as JSON.
+func (r Results) MarshalJSON() ([]byte, error) {
+	return json.Marshal(resultsWire{
+		resultsJSON: resultsJSON(r),
+		Err:         errorJSON(r.Err),
+		Winner: winnerJSON{
+			Obj:  r.Winner.Obj,
+			Side: r.Winner.Side,
+			Err:  errorJSON(r.Winner.Err),
+		},
+	})
+}
+
+// UnmarshalJSON decodes JSON into a Results value.
+func (r *Results) UnmarshalJSON(data []byte) error {
+	var wire resultsWire
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*r = Results(wire.resultsJSON)
+	r.Err = errorFromJSON(wire.Err)
+	// Winner.Obj is only used before results are serialized.
+	r.Winner = operations.Winner{
+		Side: wire.Winner.Side,
+		Err:  errorFromJSON(wire.Winner.Err),
+	}
+	return nil
 }
 
 // ResultsSlice is a slice of Results (obviously)
@@ -178,7 +241,10 @@ func ReadResults(results io.Reader) []Results {
 	var slice []Results
 	for {
 		var r Results
-		if err := dec.Decode(&r); err == io.EOF {
+		if err := dec.Decode(&r); err != nil {
+			if err != io.EOF {
+				fs.Errorf(nil, "Error decoding results JSON: %v", err)
+			}
 			break
 		}
 		prettyprint(r, "result", fs.LogLevelDebug)
