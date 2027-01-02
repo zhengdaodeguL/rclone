@@ -362,6 +362,9 @@ func (b *bisyncRun) applyDeltas(ctx context.Context, ds1, ds2 *deltaSet) (result
 
 	// if there are potential conflicts to check, check them all here (outside the loop) in one fell swoop
 	matches, matches1, matches2, err := b.checkconflicts(ctxCheck, filterCheck, b.fs1, b.fs2)
+	if err != nil {
+		return
+	}
 
 	for _, file := range ds1.sort() {
 		alias := b.aliases.Alias(file)

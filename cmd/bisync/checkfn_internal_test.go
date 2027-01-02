@@ -2,14 +2,17 @@ package bisync
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/rclone/rclone/cmd/check"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/filter"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/fstest/mockfs"
 	"github.com/rclone/rclone/fstest/mockobject"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,4 +117,48 @@ func TestCheckConflictsSkipsCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplyDeltasReturnsCheckConflictsError(t *testing.T) {
+	ctx := context.Background()
+	fs1 := newEmptyFs(ctx, t, "path1", hash.NewHashSet(hash.MD5))
+	fs2 := newEmptyFs(ctx, t, "path2", hash.NewHashSet(hash.MD5))
+
+	flagSet := pflag.NewFlagSet("check", pflag.ContinueOnError)
+	check.AddFlags(flagSet)
+	oldMatch := flagSet.Lookup("match").Value.String()
+	require.NoError(t, flagSet.Set("match", filepath.Join(t.TempDir(), "missing", "matches.txt")))
+	t.Cleanup(func() { assert.NoError(t, flagSet.Set("match", oldMatch)) })
+
+	const filename = "file.txt"
+	opt := &Options{
+		DryRun:          true,
+		ConflictLoser:   ConflictLoserNumber,
+		ConflictSuffix1: ".conflict",
+		ConflictSuffix2: ".conflict",
+	}
+	b := &bisyncRun{
+		fs1:                fs1,
+		fs2:                fs2,
+		opt:                opt,
+		InGracefulShutdown: true,
+		march: bisyncMarch{
+			ls1: newFileList(),
+			ls2: newFileList(),
+		},
+		renames: make(renames),
+	}
+	b.march.ls1.put(filename, 1, time.Time{}, "", "-", "-")
+	b.march.ls2.put(filename, 1, time.Time{}, "", "-", "-")
+	ds1 := &deltaSet{deltas: map[string]delta{filename: deltaNew}, opt: opt, fs: fs1}
+	ds2 := &deltaSet{deltas: map[string]delta{filename: deltaNew}, opt: opt, fs: fs2}
+
+	_, _, queues, err := b.applyDeltas(ctx, ds1, ds2)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "matches.txt")
+	assert.True(t, b.critical)
+	assert.True(t, b.retryable)
+	assert.Empty(t, b.renames)
+	assert.Empty(t, queues.copy1to2)
+	assert.Empty(t, queues.copy2to1)
 }
